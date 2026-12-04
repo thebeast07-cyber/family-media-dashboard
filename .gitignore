@@ -1,0 +1,10 @@
+node_modules/
+.env
+server/.env
+server/users.json
+.cache/
+dist-staging/
+web/dist/
+sample-media/Uploads/*
+!sample-media/Uploads/.gitkeep
+*.log

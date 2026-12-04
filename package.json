@@ -1,0 +1,12 @@
+{
+  "name": "family-media-dashboard",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Mobile-first self-hosted family media dashboard for Android Termux",
+  "scripts": {
+    "dev": "node scripts/dev.js",
+    "build": "node scripts/build.js",
+    "start": "node server/index.js",
+    "test": "node --test server/tests/*.test.js"
+  }
+}
