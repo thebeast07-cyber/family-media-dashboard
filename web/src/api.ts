@@ -1,9 +1,11 @@
 import type {
   BrowseResponse,
+  DeleteResult,
   MediaFilter,
   SortField,
   SortOrder,
   StorageInfo,
+  TrashListResponse,
   UploadTarget,
   User,
 } from './types';
@@ -86,11 +88,36 @@ export async function getUploadTargets(): Promise<{
   return requestJson('/api/upload-targets');
 }
 
-export async function deleteMediaFiles(paths: string[]): Promise<{ deleted: string[] }> {
+/** Moves files to the trash (admin only). Reports per-file results. */
+export async function deleteMediaFiles(paths: string[]): Promise<DeleteResult> {
   return requestJson('/api/file', {
     method: 'DELETE',
     body: JSON.stringify({ paths }),
   });
+}
+
+export async function getTrash(): Promise<TrashListResponse> {
+  return requestJson('/api/trash');
+}
+
+export async function restoreTrash(
+  ids: string[]
+): Promise<{ restored: { id: string; path: string }[]; failed: { id: string; error: string }[] }> {
+  return requestJson('/api/trash/restore', { method: 'POST', body: JSON.stringify({ ids }) });
+}
+
+export async function purgeTrash(
+  ids: string[]
+): Promise<{ purged: string[]; failed: { id: string; error: string }[] }> {
+  return requestJson('/api/trash/purge', { method: 'POST', body: JSON.stringify({ ids }) });
+}
+
+export async function emptyTrash(): Promise<{ purged: number }> {
+  return requestJson('/api/trash/empty', { method: 'POST', body: JSON.stringify({}) });
+}
+
+export function getTrashThumbUrl(id: string): string {
+  return `/api/trash/thumb?id=${encodeURIComponent(id)}`;
 }
 
 export function triggerZipDownload(paths: string[]): void {

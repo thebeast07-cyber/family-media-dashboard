@@ -1,0 +1,4 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 512 512" >
+<rect  rx="112" fill="#1B2438"/>
+<g transform="translate(256 257) scale(1.22) translate(-256 -257)"><path d="M256 112 L408 232 V370 C408 386 395 399 379 399 H133 C117 399 104 386 104 370 V232 Z" fill="#F6F0E4"/><path d="M214 399 V318 C214 295 233 278 256 278 C279 278 298 295 298 318 V399 Z" fill="#1B2438"/><circle cx="276" cy="341" r="13" fill="#E8A93A"/></g>
+</svg>

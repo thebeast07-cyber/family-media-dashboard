@@ -36,6 +36,7 @@ const defaultMediaRoot =
 
 const mediaRoot = resolveEnvPath(process.env.MEDIA_ROOT, defaultMediaRoot);
 const cacheDir = resolveEnvPath(process.env.CACHE_DIR, path.join(repoRoot, '.cache', 'thumbnails'));
+const trashDir = resolveEnvPath(process.env.TRASH_DIR, path.join(mediaRoot, '.omah-trash'));
 const usersFile = resolveEnvPath(process.env.USERS_FILE, path.join(serverDir, 'users.json'));
 
 const rawAllowedDirs = (process.env.ALLOWED_DIRS || 'DCIM,Movies,Pictures')
@@ -70,6 +71,8 @@ const config = {
   effectiveAllowedDirs,
   uploadRootDir: 'Uploads',
   cacheDir,
+  trashDir,
+  trashRetentionDays: Math.max(1, Number(process.env.TRASH_RETENTION_DAYS) || 30),
   usersFile,
   staticDistDir: resolveStaticDistDir(),
   sessionSecret,

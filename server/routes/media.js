@@ -13,7 +13,13 @@ const {
   toRelativePath,
   isWithinDir,
 } = require('../utils/pathSecurity');
-const { getMediaKind, isBrowserPlayableVideo, getMimeType } = require('../utils/mediaTypes');
+const {
+  getMediaKind,
+  isBrowserPlayableVideo,
+  getMimeType,
+  mustForceDownload,
+} = require('../utils/mediaTypes');
+const { createTrashStore } = require('../utils/trash');
 const { checkUploadSpace } = require('../utils/storage');
 const { createThumbnailManager, buildPlaceholderSvg } = require('../utils/thumbnails');
 
@@ -21,6 +27,13 @@ const router = express.Router();
 const thumbManager = createThumbnailManager({
   cacheDir: config.cacheDir,
   concurrency: config.thumbConcurrency,
+});
+
+const trashStore = createTrashStore({
+  trashDir: config.trashDir,
+  retentionDays: config.trashRetentionDays,
+  // Thumbnails stay cached while a file is in the trash; drop them once it is gone for good
+  onPurge: (meta) => thumbManager.removeThumbnail(meta.originalPath, meta.mtimeMs, meta.size),
 });
 
 function handlePathError(res, err) {
@@ -99,7 +112,7 @@ router.get('/browse', async (req, res) => {
       : sort === 'name'
       ? 'asc'
       : 'desc';
-    const typeFilter = ['all', 'image', 'video'].includes(req.query.type) ? req.query.type : 'all';
+    const typeFilter = ['all', 'image', 'video', 'document'].includes(req.query.type) ? req.query.type : 'all';
     const query = typeof req.query.q === 'string' ? req.query.q.trim().toLowerCase() : '';
     const foldersOnly = req.query.foldersOnly === '1';
 
@@ -183,8 +196,11 @@ router.get('/browse', async (req, res) => {
         });
       } else if (isFile && !foldersOnly) {
         const kind = getMediaKind(entry.name);
-        if (kind === 'other') continue;
-        if (typeFilter !== 'all' && kind !== typeFilter) continue;
+        if (typeFilter === 'document') {
+          if (kind !== 'document' && kind !== 'other') continue;
+        } else if (typeFilter !== 'all' && kind !== typeFilter) {
+          continue;
+        }
         if (query && !entry.name.toLowerCase().includes(query)) continue;
         candidateFiles.push({
           name: entry.name,
@@ -321,6 +337,11 @@ router.get('/thumb', async (req, res) => {
     }
 
     const kind = getMediaKind(resolved.absPath);
+    if (kind !== 'image' && kind !== 'video') {
+      res.setHeader('Content-Type', 'image/svg+xml');
+      res.setHeader('Cache-Control', 'private, max-age=300');
+      return res.send(buildPlaceholderSvg(kind, path.extname(resolved.absPath)));
+    }
     const cachePath = await thumbManager.generateThumbnail({
       absPath: resolved.absPath,
       relPath: resolved.relPath,
@@ -372,13 +393,15 @@ router.get('/file', async (req, res) => {
 
     res.setHeader('Content-Type', mimeType);
     res.setHeader('Accept-Ranges', 'bytes');
+    const asAttachment = isDownload || mustForceDownload(filename);
     res.setHeader(
       'Content-Disposition',
-      formatContentDisposition(isDownload ? 'attachment' : 'inline', filename)
+      formatContentDisposition(asAttachment ? 'attachment' : 'inline', filename)
     );
+    res.setHeader('X-Content-Type-Options', 'nosniff');
 
     const rangeHeader = req.headers.range;
-    if (rangeHeader && !isDownload) {
+    if (rangeHeader && !asAttachment) {
       const match = /^bytes=(\d*)-(\d*)$/.exec(rangeHeader.trim());
       if (!match) {
         res.setHeader('Content-Range', `bytes */${totalSize}`);
@@ -785,23 +808,27 @@ router.post('/upload', async (req, res) => {
   req.pipe(busboy);
 });
 
-// DELETE /api/file (ADMIN ONLY)
+// DELETE /api/file (ADMIN ONLY): moves files to the trash, reports per-file results
+const MAX_DELETE_BATCH = 1000;
+
 router.delete('/file', requireAdmin, async (req, res) => {
-  try {
-    const rawPaths = [];
-    if (req.body && typeof req.body.path === 'string') {
-      rawPaths.push(req.body.path);
-    }
-    if (req.body && Array.isArray(req.body.paths)) {
-      rawPaths.push(...req.body.paths);
-    }
+  const rawPaths = [];
+  if (req.body && typeof req.body.path === 'string') rawPaths.push(req.body.path);
+  if (req.body && Array.isArray(req.body.paths)) rawPaths.push(...req.body.paths);
 
-    if (rawPaths.length === 0) {
-      return res.status(400).json({ error: 'No file paths provided' });
-    }
+  if (rawPaths.length === 0) {
+    return res.status(400).json({ error: 'No file paths provided' });
+  }
+  if (rawPaths.length > MAX_DELETE_BATCH) {
+    return res.status(400).json({ error: `Maximum ${MAX_DELETE_BATCH} files per request` });
+  }
 
-    const deleted = [];
-    for (const rawPath of rawPaths) {
+  const deleted = [];
+  const trashed = [];
+  const failed = [];
+
+  for (const rawPath of rawPaths) {
+    try {
       const resolved = resolveSafeMediaPath(rawPath, {
         mediaRoot: config.mediaRoot,
         allowedDirs: config.effectiveAllowedDirs,
@@ -809,23 +836,158 @@ router.delete('/file', requireAdmin, async (req, res) => {
       });
 
       if (resolved.isAllowedRoot) {
-        return res.status(403).json({ error: 'Cannot delete allowed root folder' });
+        failed.push({ path: String(rawPath), error: 'Folder utama tidak bisa dihapus' });
+        continue;
       }
 
       const st = await fs.promises.stat(resolved.absPath);
       if (!st.isFile()) {
-        return res.status(400).json({ error: `Can only delete files: ${resolved.relPath}` });
+        failed.push({ path: resolved.relPath, error: 'Hanya file yang bisa dihapus' });
+        continue;
       }
 
-      await fs.promises.unlink(resolved.absPath);
-      await thumbManager.removeThumbnail(resolved.relPath, st.mtimeMs, st.size);
+      const entry = await trashStore.moveToTrash({
+        absPath: resolved.absPath,
+        relPath: resolved.relPath,
+        size: st.size,
+        mtimeMs: st.mtimeMs,
+        deletedBy: req.user.username,
+      });
       deleted.push(resolved.relPath);
+      trashed.push({ path: resolved.relPath, id: entry.id });
+    } catch (err) {
+      let message = 'Gagal menghapus file';
+      if (err instanceof PathSecurityError) message = err.message;
+      else if (err && err.code === 'ENOENT') message = 'File tidak ditemukan';
+      failed.push({ path: typeof rawPath === 'string' ? rawPath : '(invalid)', error: message });
     }
+  }
 
-    return res.json({ deleted });
+  return res.json({ deleted, trashed, failed, retentionDays: trashStore.retentionDays });
+});
+
+// ---- Trash (ADMIN ONLY) ----
+
+function pickIds(body) {
+  const ids = [];
+  if (body && typeof body.id === 'string') ids.push(body.id);
+  if (body && Array.isArray(body.ids)) ids.push(...body.ids);
+  return ids;
+}
+
+router.get('/trash', requireAdmin, async (req, res) => {
+  try {
+    await trashStore.purgeExpired().catch(() => {});
+    const entries = await trashStore.list();
+    const items = entries.map((e) => ({
+      id: e.id,
+      name: e.name,
+      originalPath: e.originalPath,
+      kind: getMediaKind(e.name),
+      size: e.size,
+      mtimeMs: e.mtimeMs,
+      deletedAt: e.deletedAt,
+      deletedBy: e.deletedBy,
+      expiresAt: e.expiresAt,
+      daysLeft: e.daysLeft,
+    }));
+    const totalBytes = items.reduce((sum, it) => sum + (it.size || 0), 0);
+    return res.json({ items, totalBytes, retentionDays: trashStore.retentionDays });
+  } catch {
+    return res.status(500).json({ error: 'Gagal membaca tempat sampah' });
+  }
+});
+
+router.get('/trash/thumb', requireAdmin, async (req, res) => {
+  try {
+    const id = typeof req.query.id === 'string' ? req.query.id : '';
+    const meta = await trashStore.readMeta(id);
+    const kind = getMediaKind(meta.name);
+    if (kind === 'image' || kind === 'video') {
+      // Same cache key as the original file (rename keeps mtime and size)
+      const cachePath = await thumbManager.generateThumbnail({
+        absPath: trashStore.dataPath(id),
+        relPath: meta.originalPath,
+        mtimeMs: meta.mtimeMs,
+        size: meta.size,
+      });
+      if (cachePath && fs.existsSync(cachePath)) {
+        res.setHeader('Content-Type', 'image/jpeg');
+        res.setHeader('Cache-Control', 'private, max-age=300');
+        return res.sendFile(cachePath);
+      }
+    }
+    res.setHeader('Content-Type', 'image/svg+xml');
+    res.setHeader('Cache-Control', 'private, max-age=300');
+    return res.send(buildPlaceholderSvg(kind, path.extname(meta.name)));
   } catch (err) {
     return handlePathError(res, err);
   }
 });
+
+router.post('/trash/restore', requireAdmin, async (req, res) => {
+  const ids = pickIds(req.body);
+  if (ids.length === 0) return res.status(400).json({ error: 'No trash ids provided' });
+  if (ids.length > MAX_DELETE_BATCH) {
+    return res.status(400).json({ error: `Maximum ${MAX_DELETE_BATCH} items per request` });
+  }
+
+  const restored = [];
+  const failed = [];
+  for (const id of ids) {
+    try {
+      const out = await trashStore.restore(id, {
+        mediaRoot: config.mediaRoot,
+        allowedDirs: config.effectiveAllowedDirs,
+      });
+      restored.push({ id, path: out.relPath });
+    } catch (err) {
+      let message = 'Gagal memulihkan file';
+      if (err instanceof PathSecurityError) {
+        message =
+          err.code === 'FORBIDDEN_DIR'
+            ? 'Folder asal sudah tidak diizinkan di pengaturan'
+            : err.message;
+      }
+      failed.push({ id: typeof id === 'string' ? id : '(invalid)', error: message });
+    }
+  }
+  return res.json({ restored, failed });
+});
+
+router.post('/trash/purge', requireAdmin, async (req, res) => {
+  const ids = pickIds(req.body);
+  if (ids.length === 0) return res.status(400).json({ error: 'No trash ids provided' });
+  if (ids.length > MAX_DELETE_BATCH) {
+    return res.status(400).json({ error: `Maximum ${MAX_DELETE_BATCH} items per request` });
+  }
+
+  const purged = [];
+  const failed = [];
+  for (const id of ids) {
+    try {
+      if (!trashStore.isValidTrashId(id)) throw new PathSecurityError('Invalid trash id', 400);
+      await trashStore.purge(id);
+      purged.push(id);
+    } catch (err) {
+      failed.push({
+        id: typeof id === 'string' ? id : '(invalid)',
+        error: err instanceof PathSecurityError ? err.message : 'Gagal menghapus permanen',
+      });
+    }
+  }
+  return res.json({ purged, failed });
+});
+
+router.post('/trash/empty', requireAdmin, async (req, res) => {
+  try {
+    const count = await trashStore.purgeAll();
+    return res.json({ purged: count });
+  } catch {
+    return res.status(500).json({ error: 'Gagal mengosongkan sampah' });
+  }
+});
+
+router.trashStore = trashStore;
 
 module.exports = router;

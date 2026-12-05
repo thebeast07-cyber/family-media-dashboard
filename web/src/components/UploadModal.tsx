@@ -171,23 +171,23 @@ export function UploadModal({
 
   return (
     <div
-      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/75 backdrop-blur-xs p-0 sm:p-4"
+      className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-ink/55 p-0 sm:p-4"
       role="dialog"
       aria-modal="true"
       aria-label="Upload Foto & Video"
     >
-      <div className="w-full sm:max-w-lg rounded-t-2xl sm:rounded-2xl border border-slate-800 bg-slate-900 shadow-2xl max-h-[90dvh] flex flex-col safe-bottom">
+      <div className="w-full sm:max-w-lg rounded-t-lg sm:rounded-lg border border-line-strong bg-paper shadow-[0_20px_60px_-20px_rgba(27,36,56,0.6)] max-h-[90dvh] flex flex-col safe-bottom">
         {/* Header */}
-        <div className="flex items-center justify-between px-4 py-3.5 border-b border-slate-800">
+        <div className="flex items-center justify-between px-4 py-3.5 border-b border-line">
           <div className="flex items-center gap-2">
-            <UploadCloud className="w-5 h-5 text-amber-400" />
-            <h2 className="text-base font-semibold text-white">Upload Foto & Video</h2>
+            <UploadCloud className="w-5 h-5 text-ink" strokeWidth={1.75} />
+            <h2 className="font-display text-lg font-semibold text-ink">Unggah berkas</h2>
           </div>
           <button
             type="button"
             onClick={onClose}
             aria-label="Tutup"
-            className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 cursor-pointer"
+            className="p-1.5 rounded-sm text-ink-2 hover:text-ink hover:bg-paper-2"
           >
             <X className="w-5 h-5" />
           </button>
@@ -196,8 +196,8 @@ export function UploadModal({
         {/* Body */}
         <div className="p-4 overflow-y-auto space-y-4">
           {storage?.lowSpace && (
-            <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-3.5 py-2.5 text-xs text-rose-200 flex items-start gap-2">
-              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-rose-400" />
+            <div className="rounded-md border border-clay/50 bg-clay-soft px-3.5 py-2.5 text-sm text-clay flex items-start gap-2">
+              <AlertCircle className="w-4 h-4 shrink-0 mt-0.5 text-clay" />
               <span>
                 Sisa ruang penyimpanan saat ini {formatBytes(storage.availableBytes)} (di bawah batas minimum{' '}
                 {storage.minFreeGb} GB). Upload akan ditolak oleh server.
@@ -207,15 +207,15 @@ export function UploadModal({
 
           {/* Target folder picker */}
           <div className="space-y-2">
-            <label className="flex items-center gap-1.5 text-xs font-medium text-slate-300">
-              <FolderOpen className="w-3.5 h-3.5 text-amber-400" />
-              Folder Tujuan
+            <label className="flex items-center gap-1.5 text-sm font-medium text-ink">
+              <FolderOpen className="w-3.5 h-3.5 text-lamp-deep" />
+              Simpan ke folder
             </label>
             <select
               value={selectedTarget}
               onChange={(e) => setSelectedTarget(e.target.value)}
               disabled={hasActiveUploads}
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-sm text-white focus:border-amber-500 focus:outline-none disabled:opacity-60"
+              className="w-full rounded-md border border-line-strong bg-card px-3 py-2 text-sm text-ink focus:border-ink focus:outline-none disabled:opacity-60"
             >
               {targets.map((t) => (
                 <option key={t.path} value={t.path}>
@@ -229,12 +229,12 @@ export function UploadModal({
               value={customSubfolder}
               onChange={(e) => setCustomSubfolder(e.target.value)}
               disabled={hasActiveUploads}
-              placeholder="Subfolder opsional (misal: Liburan-2026)"
-              className="w-full rounded-xl border border-slate-700 bg-slate-950 px-3 py-2 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none disabled:opacity-60"
+              placeholder="Subfolder (opsional), misal Liburan-2026"
+              className="w-full rounded-md border border-line-strong bg-card px-3 py-2 text-sm text-ink placeholder:text-muted focus:border-ink focus:outline-none disabled:opacity-60"
             />
-            <p className="text-[11px] text-slate-400">
-              Disimpan ke: <span className="text-amber-300 font-mono">{effectiveTargetDir}</span> (file nama sama
-              otomatis diberi suffix)
+            <p className="text-xs text-muted">
+              Disimpan ke: <span className="text-ink font-mono">{effectiveTargetDir}</span> (nama sama otomatis diberi
+              akhiran)
             </p>
           </div>
 
@@ -246,24 +246,24 @@ export function UploadModal({
             }}
             onDragLeave={() => setDragging(false)}
             onDrop={handleDrop}
-            className={`rounded-2xl border-2 border-dashed p-6 text-center transition-colors ${
+            className={`rounded-md border-2 border-dashed p-6 text-center transition-colors ${
               dragging
-                ? 'border-amber-400 bg-amber-500/10'
-                : 'border-slate-700 bg-slate-950/50 hover:border-slate-600'
+                ? 'border-ink bg-paper-2'
+                : 'border-line-strong bg-card hover:border-ink'
             }`}
           >
-            <FileUp className="w-8 h-8 text-amber-400 mx-auto mb-2" />
-            <p className="text-sm font-medium text-slate-200">
-              Tarik & lepas file ke sini
+            <FileUp className="w-8 h-8 text-ink-2 mx-auto mb-2" strokeWidth={1.5} />
+            <p className="text-sm font-medium text-ink">
+              Tarik berkas ke sini
             </p>
-            <p className="text-xs text-slate-400 mt-0.5 mb-3">
-              atau pilih banyak foto/video sekaligus (streaming langsung ke disk)
+            <p className="text-sm text-muted mt-0.5 mb-3">
+              atau pilih beberapa sekaligus: foto, video, dokumen
             </p>
             <input
               ref={fileInputRef}
               type="file"
               multiple
-              accept="image/*,video/*,.mkv,.avi,.mov,.heic"
+              accept="image/*,video/*,.pdf,.doc,.docx,.xls,.xlsx,.ppt,.pptx,.txt,.csv,.zip,.mkv,.avi,.mov,.heic"
               className="hidden"
               onChange={(e) => {
                 enqueueFiles(e.target.files);
@@ -273,22 +273,22 @@ export function UploadModal({
             <button
               type="button"
               onClick={() => fileInputRef.current?.click()}
-              className="inline-flex items-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2 text-sm font-semibold text-slate-950 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-2 rounded-md bg-ink hover:bg-ink/90 px-4 py-2 text-sm font-semibold text-paper"
             >
-              Pilih File
+              Pilih berkas
             </button>
           </div>
 
           {/* Queue list */}
           {queue.length > 0 && (
             <div className="space-y-2">
-              <div className="flex items-center justify-between text-xs text-slate-400">
-                <span>Antrean Upload ({queue.length})</span>
+              <div className="flex items-center justify-between text-sm text-ink-2">
+                <span>Antrean unggah ({queue.length})</span>
                 {!hasActiveUploads && (
                   <button
                     type="button"
                     onClick={() => setQueue([])}
-                    className="text-slate-300 hover:text-white cursor-pointer"
+                    className="text-ink underline underline-offset-2"
                   >
                     Bersihkan
                   </button>
@@ -302,12 +302,12 @@ export function UploadModal({
                   return (
                     <div
                       key={item.id}
-                      className="rounded-xl border border-slate-800 bg-slate-950/80 p-3 space-y-1.5"
+                      className="rounded-md border border-line bg-card p-3 space-y-1.5"
                     >
                       <div className="flex items-center justify-between gap-2">
                         <div className="min-w-0 flex-1">
-                          <p className="truncate text-xs font-medium text-slate-100">{item.file.name}</p>
-                          <p className="text-[11px] text-slate-400">
+                          <p className="truncate text-sm font-medium text-ink">{item.file.name}</p>
+                          <p className="text-xs text-muted">
                             {formatBytes(item.loaded)} / {formatBytes(item.total)}
                             {item.status === 'uploading' && ` · ${pct}%`}
                             {item.status === 'queued' && ' · Menunggu'}
@@ -319,22 +319,22 @@ export function UploadModal({
 
                         <div className="shrink-0 flex items-center gap-1.5">
                           {item.status === 'done' && (
-                            <CheckCircle2 className="w-4 h-4 text-emerald-400" />
+                            <CheckCircle2 className="w-4 h-4 text-moss" />
                           )}
                           {item.status === 'error' && (
-                            <AlertCircle className="w-4 h-4 text-rose-400" />
+                            <AlertCircle className="w-4 h-4 text-clay" />
                           )}
                           {item.status === 'cancelled' && (
-                            <Ban className="w-4 h-4 text-slate-500" />
+                            <Ban className="w-4 h-4 text-muted" />
                           )}
                           {item.status === 'uploading' && (
-                            <Loader2 className="w-4 h-4 text-amber-400 animate-spin" />
+                            <Loader2 className="w-4 h-4 text-ink-2 animate-spin" />
                           )}
                           {(item.status === 'uploading' || item.status === 'queued') && (
                             <button
                               type="button"
                               onClick={() => cancelItem(item.id)}
-                              className="rounded-lg bg-slate-800 hover:bg-rose-500/20 hover:text-rose-300 px-2 py-1 text-[11px] text-slate-300 cursor-pointer"
+                              className="rounded-sm border border-line-strong hover:bg-clay-soft hover:text-clay px-2 py-1 text-xs text-ink-2"
                             >
                               Batal
                             </button>
@@ -342,16 +342,16 @@ export function UploadModal({
                         </div>
                       </div>
 
-                      <div className="h-1.5 w-full rounded-full bg-slate-800 overflow-hidden">
+                      <div className="h-1 w-full rounded-full bg-paper-2 overflow-hidden">
                         <div
                           className={`h-full transition-all duration-150 ${
                             item.status === 'done'
-                              ? 'bg-emerald-500'
+                              ? 'bg-moss'
                               : item.status === 'error'
-                              ? 'bg-rose-500'
+                              ? 'bg-clay'
                               : item.status === 'cancelled'
-                              ? 'bg-slate-600'
-                              : 'bg-amber-500'
+                              ? 'bg-line-strong'
+                              : 'bg-lamp'
                           }`}
                           style={{ width: `${pct}%` }}
                         />

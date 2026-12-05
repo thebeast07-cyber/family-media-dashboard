@@ -95,6 +95,7 @@ function startServer() {
     console.log(`Media root: ${config.mediaRoot}`);
     console.log(`Allowed dirs: ${config.effectiveAllowedDirs.join(', ')}`);
     console.log(`Thumbnail cache: ${config.cacheDir}`);
+    console.log(`Trash: ${config.trashDir} (kept ${config.trashRetentionDays} days)`);
     if (fs.existsSync(config.staticDistDir)) {
       console.log(`Serving static frontend from: ${config.staticDistDir}`);
     } else {
@@ -115,6 +116,9 @@ function startServer() {
       // ignore
     }
   });
+
+  // Permanently remove trash entries older than the retention period (best effort, every 6h)
+  mediaRoutes.trashStore.startJanitor();
 
   // Allow long-running >1GB video uploads/downloads without premature 5-min request timeout
   server.requestTimeout = 0;

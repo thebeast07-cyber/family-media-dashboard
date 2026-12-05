@@ -1,23 +1,18 @@
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Folder,
-  Upload,
-  LogOut,
-  Grid2x2,
-  List,
-  Search,
-  CheckSquare,
-  Square,
-  Download,
-  Trash2,
-  HardDrive,
-  Play,
-  Home,
   ChevronRight,
-  Image as ImageIcon,
-  Film,
+  Download,
+  Folder,
+  Grid2x2,
+  HardDrive,
+  List,
   Loader2,
+  LogOut,
+  Play,
   RefreshCw,
+  Search,
+  Trash2,
+  Upload,
 } from 'lucide-react';
 import type {
   Breadcrumb,
@@ -38,14 +33,29 @@ import {
   getStorage,
   getThumbUrl,
   logout,
+  restoreTrash,
   triggerZipDownload,
 } from './api';
+import { APP_NAME } from './brand';
+import { extLabel, isVisual } from './utils/fileType';
 import { formatBytes, formatDate } from './utils/format';
+import { FileGlyph } from './components/FileGlyph';
 import { LoginView } from './components/LoginView';
+import { Logo } from './components/Logo';
 import { MediaLightbox } from './components/MediaLightbox';
+import { PressTarget } from './components/PressTarget';
+import { Toast, type ToastState } from './components/Toast';
+import { TrashView } from './components/TrashView';
 import { UploadModal } from './components/UploadModal';
 
 type SortOption = 'date-desc' | 'date-asc' | 'name-asc' | 'size-desc';
+
+const FILTER_TABS: { id: MediaFilter; label: string }[] = [
+  { id: 'all', label: 'Semua' },
+  { id: 'image', label: 'Foto' },
+  { id: 'video', label: 'Video' },
+  { id: 'document', label: 'Dokumen' },
+];
 
 function parseSortOption(opt: SortOption): { sort: SortField; order: SortOrder } {
   switch (opt) {
@@ -61,9 +71,25 @@ function parseSortOption(opt: SortOption): { sort: SortField; order: SortOrder }
   }
 }
 
+function SelectMark({ checked }: { checked: boolean }) {
+  return (
+    <span
+      aria-hidden
+      className={`w-5 h-5 shrink-0 rounded-sm border flex items-center justify-center ${
+        checked ? 'bg-ink border-ink text-paper' : 'border-paper/90 bg-ink/35 text-transparent'
+      }`}
+    >
+      <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2">
+        <path d="M2.5 6.2 5 8.6 9.5 3.6" />
+      </svg>
+    </span>
+  );
+}
+
 export function App() {
   const [user, setUser] = useState<User | null>(null);
   const [authChecked, setAuthChecked] = useState(false);
+  const [screen, setScreen] = useState<'files' | 'trash'>('files');
 
   const [currentPath, setCurrentPath] = useState('');
   const [breadcrumbs, setBreadcrumbs] = useState<Breadcrumb[]>([]);
@@ -86,15 +112,21 @@ export function App() {
   const [storage, setStorage] = useState<StorageInfo | null>(null);
   const [selectMode, setSelectMode] = useState(false);
   const [selectedPaths, setSelectedPaths] = useState<Set<string>>(new Set());
-  const [bulkDeleteConfirm, setBulkDeleteConfirm] = useState(false);
+  const [bulkConfirm, setBulkConfirm] = useState(false);
   const [deletingBulk, setDeletingBulk] = useState(false);
+  const anchorRef = useRef<number | null>(null);
 
   const [lightboxIndex, setLightboxIndex] = useState<number | null>(null);
   const [uploadOpen, setUploadOpen] = useState(false);
+  const [toast, setToast] = useState<ToastState | null>(null);
 
   const sentinelRef = useRef<HTMLDivElement>(null);
+  const isAdmin = user?.role === 'admin';
 
-  // Check initial session
+  const notify = useCallback((message: string, tone: 'info' | 'error' = 'info') => {
+    setToast({ id: Date.now(), message, tone });
+  }, []);
+
   useEffect(() => {
     getMe()
       .then((res) => setUser(res.user))
@@ -102,7 +134,6 @@ export function App() {
       .finally(() => setAuthChecked(true));
   }, []);
 
-  // Debounce search input
   useEffect(() => {
     const timer = setTimeout(() => setDebouncedQuery(searchInput.trim()), 250);
     return () => clearTimeout(timer);
@@ -162,17 +193,16 @@ export function App() {
     [user, currentPath, sortOption, filter, debouncedQuery]
   );
 
-  // Reload directory when path, filter, sort, query, or user changes
   useEffect(() => {
-    if (!user) return;
+    if (!user || screen !== 'files') return;
     setSelectedPaths(new Set());
-    setBulkDeleteConfirm(false);
+    setBulkConfirm(false);
+    anchorRef.current = null;
     loadDirectory(1, false);
-  }, [user, loadDirectory]);
+  }, [user, screen, loadDirectory]);
 
-  // Lazy load more when scrolling near bottom
   useEffect(() => {
-    if (!hasMore || loading || loadingMore) return;
+    if (!hasMore || loading || loadingMore || screen !== 'files') return;
     const node = sentinelRef.current;
     if (!node) return;
     const observer = new IntersectionObserver(
@@ -185,22 +215,65 @@ export function App() {
     );
     observer.observe(node);
     return () => observer.disconnect();
-  }, [hasMore, loading, loadingMore, page, loadDirectory]);
+  }, [hasMore, loading, loadingMore, page, loadDirectory, screen]);
 
-  function openFolder(folderPath: string) {
+  function exitSelectMode() {
     setSelectMode(false);
     setSelectedPaths(new Set());
+    setBulkConfirm(false);
+    anchorRef.current = null;
+  }
+
+  function openFolder(folderPath: string) {
+    exitSelectMode();
     setLightboxIndex(null);
+    setScreen('files');
     setCurrentPath(folderPath);
   }
 
-  function toggleSelectPath(relPath: string) {
+  function toggleAt(idx: number) {
+    const path = items[idx]?.path;
+    if (!path) return;
     setSelectedPaths((prev) => {
       const next = new Set(prev);
-      if (next.has(relPath)) next.delete(relPath);
-      else next.add(relPath);
+      if (next.has(path)) next.delete(path);
+      else next.add(path);
       return next;
     });
+    anchorRef.current = idx;
+  }
+
+  function selectRange(from: number, to: number) {
+    const [a, b] = from <= to ? [from, to] : [to, from];
+    setSelectedPaths((prev) => {
+      const next = new Set(prev);
+      for (let i = a; i <= b; i += 1) {
+        if (items[i]) next.add(items[i].path);
+      }
+      return next;
+    });
+    anchorRef.current = to;
+  }
+
+  function handleTap(idx: number, shiftKey: boolean) {
+    if (!selectMode) {
+      setLightboxIndex(idx);
+      return;
+    }
+    if (shiftKey && anchorRef.current !== null) selectRange(anchorRef.current, idx);
+    else toggleAt(idx);
+  }
+
+  // Long-press: starts select mode with this item; when already selecting, selects the range from the last pick
+  function handleLongPress(idx: number) {
+    if (!selectMode) {
+      setSelectMode(true);
+      setSelectedPaths(new Set([items[idx].path]));
+      anchorRef.current = idx;
+      return;
+    }
+    if (anchorRef.current !== null) selectRange(anchorRef.current, idx);
+    else toggleAt(idx);
   }
 
   async function handleLogout() {
@@ -209,18 +282,50 @@ export function App() {
     setCurrentPath('');
     setItems([]);
     setFolders([]);
+    setScreen('files');
+    exitSelectMode();
+  }
+
+  async function undoDelete(ids: string[]) {
+    try {
+      const res = await restoreTrash(ids);
+      if (res.failed.length > 0) notify(`Gagal memulihkan: ${res.failed[0].error}`, 'error');
+      else notify(`${res.restored.length} file dikembalikan`);
+      await loadDirectory(1, false);
+      refreshStorage();
+    } catch (err) {
+      notify(err instanceof Error ? err.message : 'Gagal memulihkan', 'error');
+    }
+  }
+
+  function reportDelete(result: Awaited<ReturnType<typeof deleteMediaFiles>>) {
+    const ids = result.trashed.map((t) => t.id);
+    if (result.failed.length > 0 && ids.length === 0) {
+      notify(`Gagal menghapus: ${result.failed[0].error}`, 'error');
+      return;
+    }
+    const failNote = result.failed.length > 0 ? ` (${result.failed.length} gagal)` : '';
+    setToast({
+      id: Date.now(),
+      message: `${ids.length} file dipindah ke Sampah${failNote}`,
+      tone: result.failed.length > 0 ? 'error' : 'info',
+      actionLabel: 'Urungkan',
+      onAction: () => undoDelete(ids),
+    });
   }
 
   async function handleDeleteSingle(item: MediaItem) {
-    await deleteMediaFiles([item.path]);
-    setItems((prev) => prev.filter((it) => it.path !== item.path));
-    setTotalFiles((c) => Math.max(0, c - 1));
+    const result = await deleteMediaFiles([item.path]);
+    const removed = new Set(result.deleted);
+    setItems((prev) => prev.filter((it) => !removed.has(it.path)));
+    setTotalFiles((c) => Math.max(0, c - removed.size));
     setLightboxIndex((idx) => {
       if (idx === null) return null;
-      const nextLen = items.length - 1;
+      const nextLen = items.length - removed.size;
       if (nextLen <= 0) return null;
       return Math.min(idx, nextLen - 1);
     });
+    reportDelete(result);
     refreshStorage();
   }
 
@@ -229,16 +334,21 @@ export function App() {
     if (paths.length === 0) return;
     setDeletingBulk(true);
     try {
-      await deleteMediaFiles(paths);
-      const removed = new Set(paths);
+      const result = await deleteMediaFiles(paths);
+      const removed = new Set(result.deleted);
       setItems((prev) => prev.filter((it) => !removed.has(it.path)));
-      setTotalFiles((c) => Math.max(0, c - paths.length));
-      setSelectedPaths(new Set());
-      setSelectMode(false);
-      setBulkDeleteConfirm(false);
+      setTotalFiles((c) => Math.max(0, c - removed.size));
+      // Keep failed ones selected so they can be retried or inspected
+      const failedSet = new Set(result.failed.map((f) => f.path));
+      if (failedSet.size === 0) exitSelectMode();
+      else {
+        setSelectedPaths(new Set([...selectedPaths].filter((p) => failedSet.has(p))));
+        setBulkConfirm(false);
+      }
+      reportDelete(result);
       refreshStorage();
     } catch (err) {
-      setError(err instanceof Error ? err.message : 'Gagal menghapus file');
+      notify(err instanceof Error ? err.message : 'Gagal menghapus file', 'error');
     } finally {
       setDeletingBulk(false);
     }
@@ -246,8 +356,8 @@ export function App() {
 
   if (!authChecked) {
     return (
-      <div className="min-h-dvh flex items-center justify-center bg-slate-950 text-slate-300">
-        <Loader2 className="w-6 h-6 animate-spin text-amber-400" />
+      <div className="min-h-dvh flex items-center justify-center text-muted">
+        <Loader2 className="w-6 h-6 animate-spin" />
       </div>
     );
   }
@@ -257,62 +367,76 @@ export function App() {
   }
 
   const selectedCount = selectedPaths.size;
+  const allShownSelected = items.length > 0 && selectedCount === items.length;
+  const showFilters = currentPath !== '';
 
   return (
-    <div className="min-h-dvh flex flex-col bg-slate-950 text-slate-100">
-      {/* Top Header */}
-      <header className="sticky top-0 z-30 border-b border-slate-800/80 bg-slate-950/90 backdrop-blur-md safe-top">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 flex items-center justify-between gap-2">
+    <div className="min-h-dvh flex flex-col">
+      <header className="sticky top-0 z-30 border-b border-line bg-paper/95 backdrop-blur-sm safe-top">
+        <div className="max-w-6xl mx-auto px-4 sm:px-6 h-14 flex items-center justify-between gap-3">
           <button
             type="button"
             onClick={() => openFolder('')}
-            className="flex items-center gap-2 text-left min-w-0 cursor-pointer"
+            className="flex items-center gap-2.5 min-w-0"
+            aria-label={`${APP_NAME}, ke beranda`}
           >
-            <div className="w-8 h-8 rounded-xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center shrink-0 text-amber-400">
-              <ImageIcon className="w-4 h-4" />
-            </div>
-            <div className="min-w-0">
-              <h1 className="text-sm sm:text-base font-semibold text-white truncate">
-                Family Media
-              </h1>
-              <p className="text-[10px] text-slate-400 hidden sm:block">
-                {user.username} · <span className="uppercase">{user.role}</span>
-              </p>
-            </div>
+            <Logo className="w-7 h-7 text-ink shrink-0" />
+            <span className="font-display text-xl font-semibold text-ink leading-none">{APP_NAME}</span>
           </button>
 
-          <div className="flex items-center gap-2">
-            {/* Storage indicator */}
+          <div className="flex items-center gap-1.5 sm:gap-2">
             {storage && (
-              <div
+              <span
                 title={`Tersedia ${formatBytes(storage.availableBytes)} dari ${formatBytes(
                   storage.totalBytes
                 )} (batas minimum upload: ${storage.minFreeGb} GB)`}
-                className={`flex items-center gap-1.5 rounded-full border px-2.5 py-1 text-[11px] font-medium ${
+                className={`hidden sm:inline-flex items-center gap-1.5 text-xs tabular-nums px-2 py-1 rounded-sm border ${
                   storage.lowSpace
-                    ? 'border-rose-500/50 bg-rose-500/15 text-rose-200'
-                    : 'border-slate-700 bg-slate-900 text-slate-300'
+                    ? 'border-clay text-clay bg-clay-soft'
+                    : 'border-line text-ink-2 bg-card'
                 }`}
               >
-                <HardDrive className="w-3.5 h-3.5 shrink-0 text-amber-400" />
-                <span>Free {formatBytes(storage.availableBytes)}</span>
-              </div>
+                <HardDrive className="w-3.5 h-3.5" strokeWidth={1.75} />
+                Sisa {formatBytes(storage.availableBytes)}
+              </span>
             )}
 
             <button
               type="button"
               onClick={() => setUploadOpen(true)}
-              className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 active:bg-amber-600 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors cursor-pointer"
+              className="inline-flex items-center gap-1.5 rounded-md bg-ink px-3 py-2 text-sm font-semibold text-paper hover:bg-ink/90"
             >
               <Upload className="w-4 h-4" />
-              <span>Upload</span>
+              <span>Unggah</span>
             </button>
+
+            {isAdmin && (
+              <button
+                type="button"
+                onClick={() => {
+                  exitSelectMode();
+                  setLightboxIndex(null);
+                  setScreen(screen === 'trash' ? 'files' : 'trash');
+                }}
+                title="Sampah"
+                aria-label="Sampah"
+                aria-pressed={screen === 'trash'}
+                className={`p-2 rounded-md border ${
+                  screen === 'trash'
+                    ? 'border-ink bg-ink text-paper'
+                    : 'border-line-strong text-ink-2 hover:text-ink hover:bg-paper-2'
+                }`}
+              >
+                <Trash2 className="w-4 h-4" />
+              </button>
+            )}
 
             <button
               type="button"
               onClick={handleLogout}
               title={`Keluar (${user.username})`}
-              className="p-2 rounded-xl border border-slate-800 bg-slate-900 hover:bg-slate-800 text-slate-300 cursor-pointer"
+              aria-label="Keluar"
+              className="p-2 rounded-md border border-line-strong text-ink-2 hover:text-ink hover:bg-paper-2"
             >
               <LogOut className="w-4 h-4" />
             </button>
@@ -320,427 +444,437 @@ export function App() {
         </div>
       </header>
 
-      {/* Toolbar & Breadcrumbs */}
-      <div className="border-b border-slate-800/60 bg-slate-900/40">
-        <div className="max-w-7xl mx-auto px-3 sm:px-6 py-2.5 space-y-2.5">
-          {/* Breadcrumbs */}
-          <div className="flex items-center justify-between gap-2">
-            <nav className="flex items-center gap-1 overflow-x-auto text-xs sm:text-sm py-0.5">
-              <button
-                type="button"
-                onClick={() => openFolder('')}
-                className={`flex items-center gap-1 rounded-lg px-2 py-1 shrink-0 cursor-pointer ${
-                  currentPath === ''
-                    ? 'bg-slate-800 text-amber-300 font-medium'
-                    : 'text-slate-300 hover:bg-slate-800/70'
-                }`}
-              >
-                <Home className="w-3.5 h-3.5" />
-                <span>Media</span>
-              </button>
-              {breadcrumbs.map((bc, i) => (
-                <div key={bc.path} className="flex items-center gap-1 shrink-0">
-                  <ChevronRight className="w-3.5 h-3.5 text-slate-600" />
+      {screen === 'trash' ? (
+        <TrashView
+          onBack={() => setScreen('files')}
+          onChanged={refreshStorage}
+          onNotify={notify}
+        />
+      ) : (
+        <>
+          <div className="border-b border-line">
+            <div className="max-w-6xl mx-auto px-4 sm:px-6">
+              <div className="flex items-center justify-between gap-2 py-2.5">
+                <nav aria-label="Lokasi" className="flex items-center gap-0.5 overflow-x-auto text-sm min-w-0">
                   <button
                     type="button"
-                    onClick={() => openFolder(bc.path)}
-                    className={`rounded-lg px-2 py-1 cursor-pointer ${
-                      i === breadcrumbs.length - 1
-                        ? 'bg-slate-800 text-amber-300 font-medium'
-                        : 'text-slate-300 hover:bg-slate-800/70'
+                    onClick={() => openFolder('')}
+                    className={`shrink-0 px-1.5 py-1 rounded-sm ${
+                      currentPath === '' ? 'font-semibold text-ink' : 'text-ink-2 hover:text-ink hover:bg-paper-2'
                     }`}
                   >
-                    {bc.name}
+                    Arsip
                   </button>
-                </div>
-              ))}
-            </nav>
+                  {breadcrumbs.map((bc, i) => (
+                    <div key={bc.path} className="flex items-center shrink-0">
+                      <ChevronRight className="w-3.5 h-3.5 text-line-strong" />
+                      <button
+                        type="button"
+                        onClick={() => openFolder(bc.path)}
+                        className={`px-1.5 py-1 rounded-sm ${
+                          i === breadcrumbs.length - 1
+                            ? 'font-semibold text-ink'
+                            : 'text-ink-2 hover:text-ink hover:bg-paper-2'
+                        }`}
+                      >
+                        {bc.name}
+                      </button>
+                    </div>
+                  ))}
+                </nav>
 
-            <button
-              type="button"
-              onClick={() => {
-                loadDirectory(1, false);
-                refreshStorage();
-              }}
-              className="p-1.5 rounded-lg text-slate-400 hover:text-white hover:bg-slate-800 shrink-0 cursor-pointer"
-              title="Muat ulang"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-
-          {/* Filter, Search, Sort, View & Select */}
-          {currentPath !== '' && (
-            <div className="flex flex-wrap items-center justify-between gap-2">
-              <div className="flex items-center gap-1 rounded-xl bg-slate-900 border border-slate-800 p-1">
-                {(
-                  [
-                    { id: 'all', label: 'Semua' },
-                    { id: 'image', label: 'Foto' },
-                    { id: 'video', label: 'Video' },
-                  ] as const
-                ).map((tab) => (
-                  <button
-                    key={tab.id}
-                    type="button"
-                    onClick={() => setFilter(tab.id)}
-                    className={`rounded-lg px-2.5 py-1 text-xs font-medium transition-colors cursor-pointer ${
-                      filter === tab.id
-                        ? 'bg-amber-500 text-slate-950'
-                        : 'text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {tab.label}
-                  </button>
-                ))}
+                <button
+                  type="button"
+                  onClick={() => {
+                    loadDirectory(1, false);
+                    refreshStorage();
+                  }}
+                  className="p-1.5 rounded-sm text-ink-2 hover:text-ink hover:bg-paper-2 shrink-0"
+                  title="Muat ulang"
+                  aria-label="Muat ulang"
+                >
+                  <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
+                </button>
               </div>
 
-              <div className="flex flex-wrap items-center gap-2 flex-1 sm:flex-initial justify-end">
-                <div className="relative flex-1 sm:w-44 sm:flex-initial">
-                  <Search className="w-3.5 h-3.5 text-slate-500 absolute left-2.5 top-1/2 -translate-y-1/2" />
-                  <input
-                    type="search"
-                    value={searchInput}
-                    onChange={(e) => setSearchInput(e.target.value)}
-                    placeholder="Cari nama..."
-                    className="w-full rounded-xl border border-slate-800 bg-slate-900 pl-8 pr-2.5 py-1.5 text-xs text-white placeholder-slate-500 focus:border-amber-500 focus:outline-none"
-                  />
-                </div>
+              {showFilters && (
+                <div className="flex flex-col sm:flex-row sm:items-center sm:justify-between gap-x-4 gap-y-2 pb-2.5">
+                  <div role="tablist" aria-label="Jenis file" className="flex items-center gap-5 overflow-x-auto shrink-0">
+                    {FILTER_TABS.map((tab) => (
+                      <button
+                        key={tab.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={filter === tab.id}
+                        onClick={() => setFilter(tab.id)}
+                        className={`py-1.5 text-sm border-b-2 -mb-px ${
+                          filter === tab.id
+                            ? 'border-lamp text-ink font-semibold'
+                            : 'border-transparent text-ink-2 hover:text-ink'
+                        }`}
+                      >
+                        {tab.label}
+                      </button>
+                    ))}
+                  </div>
 
-                <select
-                  value={sortOption}
-                  onChange={(e) => setSortOption(e.target.value as SortOption)}
-                  className="rounded-xl border border-slate-800 bg-slate-900 px-2.5 py-1.5 text-xs text-slate-200 focus:border-amber-500 focus:outline-none"
-                >
-                  <option value="date-desc">Terbaru</option>
-                  <option value="date-asc">Terlama</option>
-                  <option value="name-asc">Nama A-Z</option>
-                  <option value="size-desc">Ukuran</option>
-                </select>
+                  <div className="flex items-center gap-2 sm:flex-initial justify-between sm:justify-end min-w-0">
+                    <div className="relative flex-1 min-w-0 sm:w-44 sm:flex-initial">
+                      <Search className="w-3.5 h-3.5 text-muted absolute left-2.5 top-1/2 -translate-y-1/2" />
+                      <input
+                        type="search"
+                        value={searchInput}
+                        onChange={(e) => setSearchInput(e.target.value)}
+                        placeholder="Cari nama"
+                        aria-label="Cari nama file"
+                        className="w-full rounded-md border border-line-strong bg-card pl-8 pr-2.5 py-1.5 text-sm text-ink placeholder:text-muted focus:border-ink focus:outline-none"
+                      />
+                    </div>
 
-                <div className="flex items-center rounded-xl border border-slate-800 bg-slate-900 p-0.5">
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('grid')}
-                    className={`p-1.5 rounded-lg cursor-pointer ${
-                      viewMode === 'grid' ? 'bg-slate-800 text-amber-400' : 'text-slate-400'
-                    }`}
-                    title="Tampilan Grid"
-                  >
-                    <Grid2x2 className="w-3.5 h-3.5" />
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setViewMode('list')}
-                    className={`p-1.5 rounded-lg cursor-pointer ${
-                      viewMode === 'list' ? 'bg-slate-800 text-amber-400' : 'text-slate-400'
-                    }`}
-                    title="Tampilan List"
-                  >
-                    <List className="w-3.5 h-3.5" />
-                  </button>
+                    <select
+                      value={sortOption}
+                      onChange={(e) => setSortOption(e.target.value as SortOption)}
+                      aria-label="Urutkan"
+                      className="rounded-md border border-line-strong bg-card px-2 py-1.5 text-sm text-ink focus:border-ink focus:outline-none shrink-0 max-w-[6.5rem] sm:max-w-none"
+                    >
+                      <option value="date-desc">Terbaru</option>
+                      <option value="date-asc">Terlama</option>
+                      <option value="name-asc">Nama A–Z</option>
+                      <option value="size-desc">Terbesar</option>
+                    </select>
+
+                    <div className="flex items-center rounded-md border border-line-strong overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('grid')}
+                        aria-label="Tampilan kotak"
+                        aria-pressed={viewMode === 'grid'}
+                        className={`p-1.5 ${viewMode === 'grid' ? 'bg-ink text-paper' : 'bg-card text-ink-2 hover:text-ink'}`}
+                      >
+                        <Grid2x2 className="w-4 h-4" />
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setViewMode('list')}
+                        aria-label="Tampilan daftar"
+                        aria-pressed={viewMode === 'list'}
+                        className={`p-1.5 ${viewMode === 'list' ? 'bg-ink text-paper' : 'bg-card text-ink-2 hover:text-ink'}`}
+                      >
+                        <List className="w-4 h-4" />
+                      </button>
+                    </div>
+
+                    {items.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => (selectMode ? exitSelectMode() : setSelectMode(true))}
+                        aria-pressed={selectMode}
+                        className={`rounded-md border px-3 py-1.5 text-sm font-medium shrink-0 ${
+                          selectMode
+                            ? 'border-ink bg-ink text-paper'
+                            : 'border-line-strong bg-card text-ink hover:bg-paper-2'
+                        }`}
+                      >
+                        {selectMode ? 'Selesai' : 'Pilih'}
+                      </button>
+                    )}
+                  </div>
                 </div>
+              )}
+            </div>
+          </div>
+
+          <main className="flex-1 max-w-6xl w-full mx-auto px-4 sm:px-6 py-5 pb-32 space-y-7">
+            {error && (
+              <p role="alert" className="text-sm text-clay border-l-2 border-clay pl-3 py-1">
+                {error}
+              </p>
+            )}
+
+            {(loading || !hasLoadedDir) && items.length === 0 && folders.length === 0 ? (
+              <div className="py-20 flex flex-col items-center gap-2 text-muted">
+                <Loader2 className="w-6 h-6 animate-spin" />
+                <span className="text-sm">Membuka arsip…</span>
+              </div>
+            ) : (
+              <>
+                {folders.length > 0 && (
+                  <section aria-label="Folder">
+                    {currentPath !== '' && (
+                      <h2 className="text-sm font-semibold text-ink-2 mb-2.5">Folder</h2>
+                    )}
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 gap-2.5">
+                      {folders.map((folder) => (
+                        <button
+                          key={folder.path}
+                          type="button"
+                          onClick={() => openFolder(folder.path)}
+                          className="flex items-center gap-2.5 rounded-md border border-line bg-card hover:border-ink px-3 py-3 text-left transition-colors"
+                        >
+                          <Folder className="w-5 h-5 text-lamp-deep shrink-0" strokeWidth={1.5} />
+                          <span className="truncate text-[0.95rem] font-medium text-ink">{folder.name}</span>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {!loading && hasLoadedDir && folders.length === 0 && items.length === 0 && (
+                  <div className="py-16 text-center">
+                    <Logo className="w-10 h-10 mx-auto text-line-strong" dot="var(--color-line-strong)" />
+                    <p className="mt-3 text-ink-2">
+                      {currentPath === ''
+                        ? 'Belum ada folder yang diizinkan.'
+                        : debouncedQuery || filter !== 'all'
+                        ? 'Tidak ada yang cocok dengan filter ini.'
+                        : 'Folder ini masih kosong.'}
+                    </p>
+                    {currentPath === '' && (
+                      <p className="text-sm text-muted mt-1">Atur ALLOWED_DIRS di server/.env.</p>
+                    )}
+                  </div>
+                )}
 
                 {items.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() => {
-                      setSelectMode((s) => !s);
-                      setSelectedPaths(new Set());
-                      setBulkDeleteConfirm(false);
-                    }}
-                    className={`rounded-xl border px-2.5 py-1.5 text-xs font-medium cursor-pointer ${
-                      selectMode
-                        ? 'border-amber-500/60 bg-amber-500/15 text-amber-300'
-                        : 'border-slate-800 bg-slate-900 text-slate-300 hover:text-white'
-                    }`}
-                  >
-                    {selectMode ? 'Batal Pilih' : 'Pilih'}
-                  </button>
-                )}
-              </div>
-            </div>
-          )}
-        </div>
-      </div>
-
-      {/* Main Content */}
-      <main className="flex-1 max-w-7xl w-full mx-auto px-3 sm:px-6 py-4 pb-24 space-y-5">
-        {error && (
-          <div className="rounded-xl border border-rose-500/40 bg-rose-500/10 px-4 py-3 text-sm text-rose-200">
-            {error}
-          </div>
-        )}
-
-        {(loading || !hasLoadedDir) && items.length === 0 && folders.length === 0 ? (
-          <div className="py-16 flex flex-col items-center justify-center gap-2 text-slate-400">
-            <Loader2 className="w-7 h-7 animate-spin text-amber-400" />
-            <span className="text-xs">Memuat media...</span>
-          </div>
-        ) : (
-          <>
-            {/* Folders */}
-            {folders.length > 0 && (
-              <section className="space-y-2">
-                <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                  Folder ({folders.length})
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-2.5">
-                  {folders.map((folder) => (
-                    <button
-                      key={folder.path}
-                      type="button"
-                      onClick={() => openFolder(folder.path)}
-                      className="flex items-center gap-2.5 rounded-xl border border-slate-800 bg-slate-900/70 hover:bg-slate-800/80 hover:border-slate-700 p-3 text-left transition-colors cursor-pointer"
-                    >
-                      <Folder className="w-5 h-5 text-amber-400 shrink-0" />
-                      <span className="truncate text-sm font-medium text-slate-100">
-                        {folder.name}
-                      </span>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Empty State */}
-            {!loading && hasLoadedDir && folders.length === 0 && items.length === 0 && (
-              <div className="py-16 text-center space-y-2">
-                <ImageIcon className="w-10 h-10 text-slate-700 mx-auto" />
-                <p className="text-sm text-slate-400">
-                  {currentPath === ''
-                    ? 'Belum ada folder media yang tersedia di ALLOWED_DIRS.'
-                    : 'Tidak ada foto atau video di folder ini.'}
-                </p>
-              </div>
-            )}
-
-            {/* Media Items */}
-            {items.length > 0 && (
-              <section className="space-y-2">
-                <div className="flex items-center justify-between">
-                  <h2 className="text-xs font-semibold uppercase tracking-wider text-slate-400">
-                    Media ({items.length} dari {totalFiles})
-                  </h2>
-                  {selectMode && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        if (selectedCount === items.length) {
-                          setSelectedPaths(new Set());
-                        } else {
-                          setSelectedPaths(new Set(items.map((it) => it.path)));
-                        }
-                      }}
-                      className="text-xs text-amber-400 hover:text-amber-300 cursor-pointer"
-                    >
-                      {selectedCount === items.length ? 'Batalkan Semua' : 'Pilih Semua yang Tampil'}
-                    </button>
-                  )}
-                </div>
-
-                {viewMode === 'grid' ? (
-                  <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 sm:gap-2.5">
-                    {items.map((item, idx) => {
-                      const isSelected = selectedPaths.has(item.path);
-                      return (
-                        <div
-                          key={item.path}
+                  <section aria-label="Berkas">
+                    <div className="flex items-center justify-between mb-2.5 min-h-6">
+                      <h2 className="text-sm font-semibold text-ink-2">
+                        {items.length < totalFiles ? `${items.length} dari ${totalFiles} berkas` : `${totalFiles} berkas`}
+                      </h2>
+                      {selectMode && (
+                        <button
+                          type="button"
                           onClick={() => {
-                            if (selectMode) toggleSelectPath(item.path);
-                            else setLightboxIndex(idx);
+                            setSelectedPaths(allShownSelected ? new Set() : new Set(items.map((it) => it.path)));
                           }}
-                          className={`group relative aspect-square rounded-xl overflow-hidden bg-slate-900 border cursor-pointer ${
-                            isSelected
-                              ? 'border-amber-400 ring-2 ring-amber-400/50'
-                              : 'border-slate-800/80 hover:border-slate-700'
-                          }`}
+                          className="text-sm text-ink underline underline-offset-2"
                         >
-                          <img
-                            src={getThumbUrl(item.path)}
-                            alt={item.name}
-                            loading="lazy"
-                            decoding="async"
-                            className="w-full h-full object-cover transition-transform duration-200 group-hover:scale-105"
-                          />
+                          {allShownSelected ? 'Batalkan semua' : 'Pilih semua yang tampil'}
+                        </button>
+                      )}
+                    </div>
 
-                          {item.kind === 'video' && (
-                            <div className="absolute bottom-1.5 right-1.5 flex items-center gap-1 rounded-md bg-black/70 px-1.5 py-0.5 text-[10px] font-medium text-white backdrop-blur-xs">
-                              <Play className="w-3 h-3 fill-white" />
-                              {!item.playable && <span>EXT</span>}
-                            </div>
-                          )}
+                    {selectMode && selectedCount === 0 && (
+                      <p className="text-xs text-muted mb-2.5">
+                        Ketuk untuk memilih. Tahan satu berkas untuk memilih rentang dari pilihan terakhir.
+                      </p>
+                    )}
 
-                          {selectMode && (
-                            <div className="absolute top-1.5 left-1.5 rounded-md bg-black/60 p-0.5 text-amber-400">
-                              {isSelected ? (
-                                <CheckSquare className="w-4 h-4" />
+                    {viewMode === 'grid' ? (
+                      <div className="grid grid-cols-3 sm:grid-cols-4 md:grid-cols-5 lg:grid-cols-6 gap-1.5 sm:gap-2">
+                        {items.map((item, idx) => {
+                          const isSelected = selectedPaths.has(item.path);
+                          const visual = isVisual(item.kind);
+                          return (
+                            <PressTarget
+                              key={item.path}
+                              label={item.name}
+                              onTap={(e) => handleTap(idx, 'shiftKey' in e && e.shiftKey)}
+                              onLongPress={() => handleLongPress(idx)}
+                              className={`group relative aspect-square overflow-hidden rounded-sm border bg-paper-2 cursor-pointer ${
+                                isSelected ? 'border-ink outline outline-2 -outline-offset-2 outline-ink' : 'border-line'
+                              }`}
+                            >
+                              {visual ? (
+                                <img
+                                  src={getThumbUrl(item.path)}
+                                  alt=""
+                                  loading="lazy"
+                                  decoding="async"
+                                  draggable={false}
+                                  className={`w-full h-full object-cover ${isSelected ? 'scale-[0.92]' : ''} transition-transform`}
+                                />
                               ) : (
-                                <Square className="w-4 h-4 text-slate-300" />
+                                <div className="w-full h-full flex flex-col items-center justify-center gap-1.5 p-2 bg-card">
+                                  <FileGlyph name={item.name} className="w-8 h-8" />
+                                  <span className="text-[0.7rem] font-semibold tracking-wide text-ink-2">
+                                    {extLabel(item.name)}
+                                  </span>
+                                  <span className="w-full truncate text-center text-xs text-muted">{item.name}</span>
+                                </div>
                               )}
-                            </div>
-                          )}
-                        </div>
-                      );
-                    })}
+
+                              {item.kind === 'video' && (
+                                <span className="absolute bottom-1 right-1 inline-flex items-center gap-1 rounded-sm bg-ink/80 px-1.5 py-0.5 text-[0.65rem] font-medium text-paper">
+                                  <Play className="w-2.5 h-2.5 fill-paper" />
+                                  {!item.playable && <span>unduh</span>}
+                                </span>
+                              )}
+
+                              {selectMode && (
+                                <span className="absolute top-1.5 left-1.5">
+                                  <SelectMark checked={isSelected} />
+                                </span>
+                              )}
+                            </PressTarget>
+                          );
+                        })}
+                      </div>
+                    ) : (
+                      <div className="divide-y divide-line border-y border-line">
+                        {items.map((item, idx) => {
+                          const isSelected = selectedPaths.has(item.path);
+                          const visual = isVisual(item.kind);
+                          return (
+                            <PressTarget
+                              key={item.path}
+                              label={item.name}
+                              onTap={(e) => handleTap(idx, 'shiftKey' in e && e.shiftKey)}
+                              onLongPress={() => handleLongPress(idx)}
+                              className={`flex items-center gap-3 py-2 px-2 cursor-pointer ${
+                                isSelected ? 'bg-paper-2' : 'hover:bg-card'
+                              }`}
+                            >
+                              {selectMode && (
+                                <span
+                                  aria-hidden
+                                  className={`w-5 h-5 shrink-0 rounded-sm border flex items-center justify-center ${
+                                    isSelected ? 'bg-ink border-ink text-paper' : 'border-line-strong bg-card text-transparent'
+                                  }`}
+                                >
+                                  <svg viewBox="0 0 12 12" className="w-3 h-3" fill="none" stroke="currentColor" strokeWidth="2">
+                                    <path d="M2.5 6.2 5 8.6 9.5 3.6" />
+                                  </svg>
+                                </span>
+                              )}
+
+                              <span className="relative w-12 h-12 shrink-0 rounded-sm overflow-hidden bg-paper-2 border border-line flex items-center justify-center">
+                                {visual ? (
+                                  <img
+                                    src={getThumbUrl(item.path)}
+                                    alt=""
+                                    loading="lazy"
+                                    draggable={false}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <FileGlyph name={item.name} className="w-6 h-6" />
+                                )}
+                              </span>
+
+                              <span className="min-w-0 flex-1">
+                                <span className="block truncate text-[0.95rem] font-medium text-ink">{item.name}</span>
+                                <span className="block text-xs text-muted">
+                                  {formatBytes(item.size)} · {formatDate(item.mtimeMs)}
+                                </span>
+                              </span>
+
+                              {!selectMode && (
+                                <a
+                                  href={getFileUrl(item.path, true)}
+                                  download={item.name}
+                                  onClick={(e) => e.stopPropagation()}
+                                  onPointerDown={(e) => e.stopPropagation()}
+                                  className="p-2 rounded-sm text-ink-2 hover:text-ink hover:bg-paper-2 shrink-0"
+                                  title="Unduh"
+                                  aria-label={`Unduh ${item.name}`}
+                                >
+                                  <Download className="w-4 h-4" />
+                                </a>
+                              )}
+                            </PressTarget>
+                          );
+                        })}
+                      </div>
+                    )}
+
+                    {hasMore && (
+                      <div ref={sentinelRef} className="pt-5 flex justify-center">
+                        <button
+                          type="button"
+                          onClick={() => loadDirectory(page + 1, true)}
+                          disabled={loadingMore}
+                          className="inline-flex items-center gap-2 rounded-md border border-line-strong bg-card hover:bg-paper-2 px-4 py-2 text-sm font-medium text-ink"
+                        >
+                          {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                          {loadingMore ? 'Memuat…' : 'Muat lebih banyak'}
+                        </button>
+                      </div>
+                    )}
+                  </section>
+                )}
+              </>
+            )}
+          </main>
+
+          {selectMode && (
+            <div className="fixed bottom-0 inset-x-0 z-40 border-t border-line-strong bg-card safe-bottom">
+              <div className="max-w-6xl mx-auto px-4 sm:px-6 py-3">
+                {bulkConfirm ? (
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <p className="text-sm font-medium text-ink">
+                      Pindahkan {selectedCount} file ke Sampah?
+                      <span className="font-normal text-muted"> Bisa dipulihkan selama 30 hari.</span>
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        onClick={() => setBulkConfirm(false)}
+                        disabled={deletingBulk}
+                        className="rounded-md border border-line-strong px-3.5 py-2 text-sm text-ink hover:bg-paper-2"
+                      >
+                        Batal
+                      </button>
+                      <button
+                        type="button"
+                        onClick={handleBulkDelete}
+                        disabled={deletingBulk}
+                        className="inline-flex items-center gap-2 rounded-md bg-clay px-3.5 py-2 text-sm font-semibold text-paper disabled:opacity-60"
+                      >
+                        {deletingBulk && <Loader2 className="w-4 h-4 animate-spin" />}
+                        {deletingBulk ? 'Memindahkan…' : 'Pindahkan'}
+                      </button>
+                    </div>
                   </div>
                 ) : (
-                  <div className="divide-y divide-slate-800/70 rounded-2xl border border-slate-800 bg-slate-900/50 overflow-hidden">
-                    {items.map((item, idx) => {
-                      const isSelected = selectedPaths.has(item.path);
-                      return (
-                        <div
-                          key={item.path}
-                          onClick={() => {
-                            if (selectMode) toggleSelectPath(item.path);
-                            else setLightboxIndex(idx);
-                          }}
-                          className={`flex items-center gap-3 p-2.5 sm:p-3 hover:bg-slate-800/60 cursor-pointer ${
-                            isSelected ? 'bg-amber-500/10' : ''
-                          }`}
+                  <div className="flex items-center justify-between gap-3">
+                    <p className="text-sm text-ink">
+                      <span className="inline-block min-w-6 text-center rounded-sm bg-lamp px-1.5 font-semibold tabular-nums">
+                        {selectedCount}
+                      </span>{' '}
+                      dipilih
+                    </p>
+                    <div className="flex gap-2">
+                      <button
+                        type="button"
+                        disabled={selectedCount === 0}
+                        onClick={() => triggerZipDownload(Array.from(selectedPaths))}
+                        className="inline-flex items-center gap-1.5 rounded-md border border-line-strong px-3.5 py-2 text-sm font-medium text-ink hover:bg-paper-2 disabled:opacity-40"
+                      >
+                        <Download className="w-4 h-4" />
+                        ZIP
+                      </button>
+                      {isAdmin && (
+                        <button
+                          type="button"
+                          disabled={selectedCount === 0}
+                          onClick={() => setBulkConfirm(true)}
+                          className="inline-flex items-center gap-1.5 rounded-md bg-ink px-3.5 py-2 text-sm font-semibold text-paper disabled:opacity-40"
                         >
-                          {selectMode && (
-                            <div className="text-amber-400 shrink-0">
-                              {isSelected ? (
-                                <CheckSquare className="w-4 h-4" />
-                              ) : (
-                                <Square className="w-4 h-4 text-slate-500" />
-                              )}
-                            </div>
-                          )}
-
-                          <div className="relative w-12 h-12 rounded-lg overflow-hidden bg-slate-950 shrink-0 border border-slate-800">
-                            <img
-                              src={getThumbUrl(item.path)}
-                              alt={item.name}
-                              loading="lazy"
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              {item.kind === 'video' ? (
-                                <Film className="w-3.5 h-3.5 text-amber-400 shrink-0" />
-                              ) : (
-                                <ImageIcon className="w-3.5 h-3.5 text-sky-400 shrink-0" />
-                              )}
-                              <p className="truncate text-sm font-medium text-slate-100">
-                                {item.name}
-                              </p>
-                            </div>
-                            <p className="text-xs text-slate-400 mt-0.5">
-                              {formatBytes(item.size)} · {formatDate(item.mtimeMs)}
-                            </p>
-                          </div>
-
-                          {!selectMode && (
-                            <a
-                              href={getFileUrl(item.path, true)}
-                              download={item.name}
-                              onClick={(e) => e.stopPropagation()}
-                              className="p-2 rounded-lg text-slate-400 hover:text-amber-400 hover:bg-slate-800 shrink-0"
-                              title="Download"
-                            >
-                              <Download className="w-4 h-4" />
-                            </a>
-                          )}
-                        </div>
-                      );
-                    })}
+                          <Trash2 className="w-4 h-4" />
+                          Hapus
+                        </button>
+                      )}
+                    </div>
                   </div>
-                )}
-
-                {/* Pagination sentinel + manual Load More */}
-                {hasMore && (
-                  <div ref={sentinelRef} className="pt-4 flex justify-center">
-                    <button
-                      type="button"
-                      onClick={() => loadDirectory(page + 1, true)}
-                      disabled={loadingMore}
-                      className="inline-flex items-center gap-2 rounded-xl border border-slate-700 bg-slate-900 hover:bg-slate-800 px-4 py-2 text-xs font-medium text-slate-200 cursor-pointer"
-                    >
-                      {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
-                      {loadingMore ? 'Memuat...' : 'Muat lebih banyak'}
-                    </button>
-                  </div>
-                )}
-              </section>
-            )}
-          </>
-        )}
-      </main>
-
-      {/* Multi-select floating action bar */}
-      {selectMode && selectedCount > 0 && (
-        <div className="fixed bottom-4 left-1/2 -translate-x-1/2 z-40 w-[calc(100%-1.5rem)] max-w-md rounded-2xl border border-slate-700 bg-slate-900/95 px-4 py-3 shadow-2xl backdrop-blur-md safe-bottom">
-          {bulkDeleteConfirm ? (
-            <div className="flex items-center justify-between gap-2 text-xs">
-              <span className="text-rose-200 font-medium">
-                Hapus {selectedCount} file permanen?
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => setBulkDeleteConfirm(false)}
-                  disabled={deletingBulk}
-                  className="rounded-lg bg-slate-800 px-3 py-1.5 text-slate-200 cursor-pointer"
-                >
-                  Batal
-                </button>
-                <button
-                  type="button"
-                  onClick={handleBulkDelete}
-                  disabled={deletingBulk}
-                  className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white cursor-pointer"
-                >
-                  {deletingBulk ? 'Menghapus...' : 'Ya, Hapus'}
-                </button>
-              </div>
-            </div>
-          ) : (
-            <div className="flex items-center justify-between gap-3">
-              <span className="text-xs font-medium text-slate-200">
-                {selectedCount} file dipilih
-              </span>
-              <div className="flex items-center gap-2">
-                <button
-                  type="button"
-                  onClick={() => triggerZipDownload(Array.from(selectedPaths))}
-                  className="flex items-center gap-1.5 rounded-xl bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 cursor-pointer"
-                >
-                  <Download className="w-3.5 h-3.5" />
-                  Download ZIP
-                </button>
-                {user.role === 'admin' && (
-                  <button
-                    type="button"
-                    onClick={() => setBulkDeleteConfirm(true)}
-                    className="flex items-center gap-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/35 px-3 py-1.5 text-xs font-semibold text-rose-300 cursor-pointer"
-                  >
-                    <Trash2 className="w-3.5 h-3.5" />
-                    Hapus
-                  </button>
                 )}
               </div>
             </div>
           )}
-        </div>
+        </>
       )}
 
-      {/* Lightbox */}
-      {lightboxIndex !== null && items[lightboxIndex] && (
+      {lightboxIndex !== null && (
         <MediaLightbox
           items={items}
           index={lightboxIndex}
           userRole={user.role}
           onClose={() => setLightboxIndex(null)}
-          onChangeIndex={(nextIdx) => setLightboxIndex(nextIdx)}
+          onChangeIndex={setLightboxIndex}
           onDelete={handleDeleteSingle}
         />
       )}
 
-      {/* Upload Modal */}
       {uploadOpen && (
         <UploadModal
           username={user.username}
@@ -748,11 +882,13 @@ export function App() {
           storage={storage}
           onClose={() => setUploadOpen(false)}
           onUploaded={() => {
-            loadDirectory(1, false);
             refreshStorage();
+            loadDirectory(1, false);
           }}
         />
       )}
+
+      <Toast toast={toast} onDismiss={() => setToast(null)} raised={selectMode && screen === 'files'} />
     </div>
   );
 }

@@ -1,9 +1,78 @@
 @import "tailwindcss";
 
+@theme {
+  --font-display: "Fraunces Variable", "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+  --font-sans: "Instrument Sans Variable", ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+
+  /* Cream paper palette */
+  --color-paper: #f6f0e4;
+  --color-paper-2: #ece3cf;
+  --color-card: #fbf8f0;
+  --color-line: #d9ccb2;
+  --color-line-strong: #bfae8c;
+
+  --color-ink: #1b2438;
+  --color-ink-2: #454b5c;
+  --color-muted: #6b6455;
+
+  --color-lamp: #e8a93a;
+  --color-lamp-deep: #8f5a0a;
+  --color-clay: #a8432b;
+  --color-clay-soft: #f0dccf;
+  --color-moss: #4a6a38;
+  --color-denim: #3b5a88;
+
+  --color-stage: #17140f;
+}
+
 @layer base {
+  html {
+    font-size: 15px;
+  }
+
   html,
   body {
     overscroll-behavior-y: contain;
+    background: var(--color-paper);
+    color: var(--color-ink);
+    font-family: var(--font-sans);
+    -webkit-font-smoothing: antialiased;
+    -webkit-tap-highlight-color: transparent;
+  }
+
+  ::selection {
+    background: color-mix(in srgb, var(--color-lamp) 40%, transparent);
+  }
+
+  :focus-visible {
+    outline: 2px solid var(--color-ink);
+    outline-offset: 2px;
+  }
+
+  button {
+    cursor: pointer;
+  }
+
+  button:disabled {
+    cursor: not-allowed;
+  }
+
+  input[type="search"]::-webkit-search-cancel-button {
+    -webkit-appearance: none;
+  }
+}
+
+@layer components {
+  .font-display {
+    font-variation-settings: "SOFT" 50;
+  }
+
+  /* Tiles must not trigger the iOS image callout / text selection on long-press */
+  .no-callout {
+    -webkit-touch-callout: none;
+    -webkit-user-select: none;
+    user-select: none;
+    touch-action: manipulation;
   }
 }
 
@@ -13,4 +82,11 @@
 
 .safe-bottom {
   padding-bottom: env(safe-area-inset-bottom, 0px);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  * {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
 }

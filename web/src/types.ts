@@ -11,10 +11,12 @@ export interface FolderItem {
   mtimeMs?: number;
 }
 
+export type FileKind = 'image' | 'video' | 'document' | 'other';
+
 export interface MediaItem {
   name: string;
   path: string;
-  kind: 'image' | 'video';
+  kind: FileKind;
   playable: boolean;
   mimeType: string;
   size: number;
@@ -57,5 +59,31 @@ export interface UploadTarget {
 
 export type SortField = 'date' | 'name' | 'size';
 export type SortOrder = 'asc' | 'desc';
-export type MediaFilter = 'all' | 'image' | 'video';
+export type MediaFilter = 'all' | 'image' | 'video' | 'document';
 export type ViewMode = 'grid' | 'list';
+
+export interface TrashItem {
+  id: string;
+  name: string;
+  originalPath: string;
+  kind: FileKind;
+  size: number;
+  mtimeMs: number;
+  deletedAt: number;
+  deletedBy: string | null;
+  expiresAt: number;
+  daysLeft: number;
+}
+
+export interface TrashListResponse {
+  items: TrashItem[];
+  totalBytes: number;
+  retentionDays: number;
+}
+
+export interface DeleteResult {
+  deleted: string[];
+  trashed: { path: string; id: string }[];
+  failed: { path: string; error: string }[];
+  retentionDays: number;
+}

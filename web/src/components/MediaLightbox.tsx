@@ -8,11 +8,14 @@ import {
   ZoomIn,
   ZoomOut,
   RotateCcw,
-  FileWarning,
+  ExternalLink,
+  Loader2,
 } from 'lucide-react';
 import type { MediaItem, UserRole } from '../types';
 import { getFileUrl } from '../api';
 import { formatBytes, formatDate } from '../utils/format';
+import { canPreviewInTab, extLabel } from '../utils/fileType';
+import { FileGlyph } from './FileGlyph';
 
 interface MediaLightboxProps {
   items: MediaItem[];
@@ -42,7 +45,6 @@ export function MediaLightbox({
   const [pan, setPan] = useState({ x: 0, y: 0 });
   const [videoError, setVideoError] = useState(false);
   const [deleting, setDeleting] = useState(false);
-  const [confirmDelete, setConfirmDelete] = useState(false);
 
   const touchState = useRef<{
     startX: number;
@@ -69,7 +71,6 @@ export function MediaLightbox({
     setScale(1);
     setPan({ x: 0, y: 0 });
     setVideoError(false);
-    setConfirmDelete(false);
   }, [item?.path]);
 
   // Keyboard navigation
@@ -168,29 +169,32 @@ export function MediaLightbox({
     touchState.current.isPanning = false;
   }
 
-  async function handleConfirmDelete() {
+  async function handleDelete() {
     setDeleting(true);
     try {
       await onDelete(item);
-      setConfirmDelete(false);
+    } catch {
+      // App shows the error toast; keep the viewer open
     } finally {
       setDeleting(false);
     }
   }
 
+  const iconBtn =
+    'p-2 rounded-md bg-paper/10 hover:bg-paper/20 text-paper focus-visible:outline-paper';
+
   return (
     <div
-      className="fixed inset-0 z-50 flex flex-col bg-black/95 text-slate-100 select-none"
+      className="fixed inset-0 z-50 flex flex-col bg-stage text-paper select-none"
       role="dialog"
       aria-modal="true"
       aria-label={item.name}
     >
-      {/* Top Bar */}
-      <div className="flex items-center justify-between gap-2 px-3 py-2.5 bg-slate-950/80 border-b border-slate-800/70 safe-top">
+      <div className="flex items-center justify-between gap-3 px-3 sm:px-4 py-2.5 border-b border-paper/10 safe-top">
         <div className="min-w-0 flex-1">
-          <p className="truncate text-sm font-medium text-white">{item.name}</p>
-          <p className="text-[11px] text-slate-400">
-            {formatBytes(item.size)} · {formatDate(item.mtimeMs)} · {index + 1}/{items.length}
+          <p className="truncate text-[0.95rem] font-medium">{item.name}</p>
+          <p className="text-xs text-paper/60 tabular-nums">
+            {formatBytes(item.size)} · {formatDate(item.mtimeMs)} · {index + 1} dari {items.length}
           </p>
         </div>
 
@@ -200,26 +204,23 @@ export function MediaLightbox({
               <button
                 type="button"
                 onClick={() => setScale((s) => Math.max(1, Number((s - 0.5).toFixed(2))))}
-                className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                className={iconBtn}
                 title="Perkecil"
+                aria-label="Perkecil"
               >
                 <ZoomOut className="w-4 h-4" />
               </button>
               <button
                 type="button"
                 onClick={() => setScale((s) => Math.min(5, Number((s + 0.5).toFixed(2))))}
-                className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 cursor-pointer"
+                className={iconBtn}
                 title="Perbesar"
+                aria-label="Perbesar"
               >
                 <ZoomIn className="w-4 h-4" />
               </button>
               {scale > 1 && (
-                <button
-                  type="button"
-                  onClick={resetZoom}
-                  className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 cursor-pointer"
-                  title="Reset zoom"
-                >
+                <button type="button" onClick={resetZoom} className={iconBtn} title="Reset zoom" aria-label="Reset zoom">
                   <RotateCcw className="w-4 h-4" />
                 </button>
               )}
@@ -229,60 +230,31 @@ export function MediaLightbox({
           <a
             href={getFileUrl(item.path, true)}
             download={item.name}
-            className="flex items-center gap-1.5 rounded-lg bg-amber-500 hover:bg-amber-400 px-3 py-1.5 text-xs font-semibold text-slate-950 transition-colors"
+            className="inline-flex items-center gap-1.5 rounded-md bg-lamp hover:bg-lamp/90 px-3 py-2 text-sm font-semibold text-ink"
           >
             <Download className="w-4 h-4" />
-            <span className="hidden sm:inline">Download</span>
+            <span className="hidden sm:inline">Unduh</span>
           </a>
 
           {userRole === 'admin' && (
             <button
               type="button"
-              onClick={() => setConfirmDelete(true)}
-              className="p-2 rounded-lg bg-rose-500/20 hover:bg-rose-500/35 text-rose-300 transition-colors cursor-pointer"
-              title="Hapus file"
+              onClick={handleDelete}
+              disabled={deleting}
+              className="p-2 rounded-md bg-paper/10 hover:bg-clay text-paper disabled:opacity-60"
+              title="Pindahkan ke Sampah"
+              aria-label="Pindahkan ke Sampah"
             >
-              <Trash2 className="w-4 h-4" />
+              {deleting ? <Loader2 className="w-4 h-4 animate-spin" /> : <Trash2 className="w-4 h-4" />}
             </button>
           )}
 
-          <button
-            type="button"
-            onClick={onClose}
-            className="p-2 rounded-lg bg-slate-800/80 hover:bg-slate-700 text-slate-200 cursor-pointer"
-            title="Tutup"
-          >
+          <button type="button" onClick={onClose} className={iconBtn} title="Tutup" aria-label="Tutup">
             <X className="w-4 h-4" />
           </button>
         </div>
       </div>
 
-      {/* Delete confirmation banner */}
-      {confirmDelete && (
-        <div className="flex items-center justify-between gap-3 bg-rose-950/90 border-b border-rose-700/60 px-4 py-2.5 text-xs">
-          <span className="text-rose-100">Hapus permanen "{item.name}" dari penyimpanan HP?</span>
-          <div className="flex items-center gap-2 shrink-0">
-            <button
-              type="button"
-              onClick={() => setConfirmDelete(false)}
-              disabled={deleting}
-              className="rounded-lg bg-slate-800 px-3 py-1.5 text-slate-200 hover:bg-slate-700 cursor-pointer"
-            >
-              Batal
-            </button>
-            <button
-              type="button"
-              onClick={handleConfirmDelete}
-              disabled={deleting}
-              className="rounded-lg bg-rose-600 px-3 py-1.5 font-semibold text-white hover:bg-rose-500 disabled:opacity-60 cursor-pointer"
-            >
-              {deleting ? 'Menghapus...' : 'Ya, Hapus'}
-            </button>
-          </div>
-        </div>
-      )}
-
-      {/* Main Stage */}
       <div
         className="relative flex-1 flex items-center justify-center overflow-hidden touch-none"
         onTouchStart={handleTouchStart}
@@ -293,8 +265,9 @@ export function MediaLightbox({
           <button
             type="button"
             onClick={() => onChangeIndex(index - 1)}
-            className="hidden sm:flex absolute left-3 z-10 p-2.5 rounded-full bg-slate-900/75 hover:bg-slate-800 border border-slate-700/70 text-white cursor-pointer"
+            className="hidden sm:flex absolute left-3 z-10 p-2.5 rounded-full bg-stage/80 hover:bg-paper/20 border border-paper/20 text-paper"
             title="Sebelumnya"
+            aria-label="Sebelumnya"
           >
             <ChevronLeft className="w-5 h-5" />
           </button>
@@ -311,27 +284,7 @@ export function MediaLightbox({
             }}
             className="max-h-full max-w-full object-contain"
           />
-        ) : !item.playable || videoError ? (
-          <div className="max-w-sm mx-4 rounded-2xl border border-slate-800 bg-slate-900/90 p-6 text-center space-y-3">
-            <div className="w-12 h-12 rounded-2xl bg-amber-500/15 border border-amber-500/30 flex items-center justify-center mx-auto text-amber-400">
-              <FileWarning className="w-6 h-6" />
-            </div>
-            <h3 className="text-base font-semibold text-white">Format Video Tidak Didukung Browser</h3>
-            <p className="text-xs text-slate-400 leading-relaxed">
-              File <span className="text-slate-200 font-medium">{item.name}</span> ({formatBytes(item.size)}) tidak
-              bisa diputar langsung di browser. Silakan download file aslinya untuk diputar di pemutar video lokal
-              (VLC, Photos, dll).
-            </p>
-            <a
-              href={getFileUrl(item.path, true)}
-              download={item.name}
-              className="inline-flex items-center justify-center gap-2 rounded-xl bg-amber-500 hover:bg-amber-400 px-4 py-2.5 text-sm font-semibold text-slate-950 transition-colors"
-            >
-              <Download className="w-4 h-4" />
-              Download Video Asli
-            </a>
-          </div>
-        ) : (
+        ) : item.kind === 'video' && item.playable && !videoError ? (
           <video
             key={item.path}
             src={getFileUrl(item.path)}
@@ -339,41 +292,75 @@ export function MediaLightbox({
             playsInline
             preload="metadata"
             onError={() => setVideoError(true)}
-            className="max-h-full max-w-full rounded-lg bg-black"
+            className="max-h-full max-w-full bg-black"
           />
+        ) : (
+          <div className="mx-5 w-full max-w-sm rounded-md bg-paper text-ink p-6 text-center">
+            <div className="mx-auto w-16 h-20 rounded-sm border border-line-strong bg-card flex flex-col items-center justify-center gap-1">
+              <FileGlyph name={item.name} className="w-7 h-7" />
+              <span className="text-[0.65rem] font-semibold tracking-wide text-ink-2">{extLabel(item.name)}</span>
+            </div>
+            <h3 className="font-display text-lg font-semibold mt-4 break-words">{item.name}</h3>
+            <p className="text-sm text-muted mt-1">
+              {item.kind === 'video'
+                ? 'Browser ini tidak bisa memutar format video ini. Unduh lalu putar dengan VLC atau aplikasi Foto.'
+                : `${formatBytes(item.size)}`}
+            </p>
+            <div className="mt-5 flex flex-col gap-2">
+              <a
+                href={getFileUrl(item.path, true)}
+                download={item.name}
+                className="inline-flex items-center justify-center gap-2 rounded-md bg-ink px-4 py-2.5 text-sm font-semibold text-paper"
+              >
+                <Download className="w-4 h-4" />
+                Unduh berkas
+              </a>
+              {item.kind === 'document' && canPreviewInTab(item.name) && (
+                <a
+                  href={getFileUrl(item.path)}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center justify-center gap-2 rounded-md border border-line-strong px-4 py-2.5 text-sm font-medium text-ink hover:bg-paper-2"
+                >
+                  <ExternalLink className="w-4 h-4" />
+                  Buka di tab baru
+                </a>
+              )}
+            </div>
+          </div>
         )}
 
         {hasNext && (
           <button
             type="button"
             onClick={() => onChangeIndex(index + 1)}
-            className="hidden sm:flex absolute right-3 z-10 p-2.5 rounded-full bg-slate-900/75 hover:bg-slate-800 border border-slate-700/70 text-white cursor-pointer"
+            className="hidden sm:flex absolute right-3 z-10 p-2.5 rounded-full bg-stage/80 hover:bg-paper/20 border border-paper/20 text-paper"
             title="Berikutnya"
+            aria-label="Berikutnya"
           >
             <ChevronRight className="w-5 h-5" />
           </button>
         )}
       </div>
 
-      {/* Mobile bottom hint */}
-      <div className="sm:hidden flex items-center justify-between px-4 py-2 bg-slate-950/80 border-t border-slate-800/60 text-[11px] text-slate-400 safe-bottom">
-        <span>{item.kind === 'image' ? 'Geser kiri/kanan · Cubit untuk zoom' : 'Video streaming (Range seek)'}</span>
-        <div className="flex items-center gap-3">
+      <div className="sm:hidden flex items-center justify-between px-4 py-2 border-t border-paper/10 text-xs text-paper/60 safe-bottom">
+        <span>{item.kind === 'image' ? 'Geser untuk pindah · cubit untuk zoom' : ''}</span>
+        <div className="flex items-center gap-4">
           <button
             type="button"
             disabled={!hasPrev}
             onClick={() => onChangeIndex(index - 1)}
-            className="disabled:opacity-30 text-slate-200 px-1"
+            className="disabled:opacity-30 text-paper py-1"
           >
-            ← Prev
+            ← Sebelumnya
           </button>
           <button
             type="button"
             disabled={!hasNext}
             onClick={() => onChangeIndex(index + 1)}
-            className="disabled:opacity-30 text-slate-200 px-1"
+            className="disabled:opacity-30 text-paper py-1"
           >
-            Next →
+            Berikutnya →
           </button>
         </div>
       </div>

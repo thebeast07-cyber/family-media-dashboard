@@ -1,4 +1,4 @@
-# Family Media Dashboard
+# Omah (Family Media Dashboard)
 
 Dashboard web *mobile-first* yang ringan dan aman untuk melihat, mengunggah, dan mengunduh foto/video keluarga dari storage HP Android (Termux + Node.js) melalui Tailscale.
 
@@ -58,7 +58,7 @@ Salin `server/.env.example` menjadi `server/.env` (atau `.env` di root) dan sesu
 | `HOST` | `127.0.0.1` | Alamat bind. Gunakan `100.126.139.91` (IP Tailscale) di Termux. |
 | `PORT` | `8080` | Port HTTP server. |
 | `MEDIA_ROOT` | `./sample-media` (Windows) / `/storage/emulated/0` (Linux/Termux) | Folder akar media. Di Termux bisa juga `/data/data/com.termux/files/home/storage/shared`. |
-| `ALLOWED_DIRS` | `DCIM,Movies,Pictures` | Subfolder dalam `MEDIA_ROOT` yang boleh diakses (folder `Uploads` juga otomatis aktif untuk upload & browse hasil upload). |
+| `ALLOWED_DIRS` | `DCIM,Movies,Pictures,Documents,Download` | Subfolder dalam `MEDIA_ROOT` yang boleh diakses (folder `Uploads` juga otomatis aktif untuk upload & browse hasil upload). |
 | `CACHE_DIR` | `./.cache/thumbnails` | Folder penyimpanan cache thumbnail. |
 | `SESSION_SECRET` | *(acak saat dev)* | **Wajib diisi** string acak panjang di produksi agar sesi login 7 hari tidak reset saat server restart. |
 | `COOKIE_SECURE` | `false` | Biarkan `false` saat diakses lewat HTTP Tailscale IP (`http://100.126.139.91:8080`) atau `localhost`. Set `true` hanya jika memakai HTTPS reverse proxy. |
@@ -90,6 +90,7 @@ node server/scripts/add-user.js istri member
 Role yang tersedia:
 - `admin`: lihat, download, upload, dan **hapus** file.
 - `member`: lihat, download, dan upload (tidak bisa menghapus file).
+- Hapus = pindah ke **Sampah** (bisa dipulihkan 30 hari). Hanya `admin` yang melihat dan mengelola Sampah.
 
 ### 3. Jalankan mode development (`npm run dev`)
 ```powershell
@@ -225,3 +226,13 @@ chmod +x ~/.termux/boot/start-dashboard.sh
    - Menggunakan `helmet` untuk header keamanan standar (`X-Content-Type-Options`, `X-Frame-Options`, CSP same-origin).
    - **CORS dimatikan** (strictly same-origin).
    - **PERINGATAN PENTING**: Jangan pernah melakukan *port-forwarding* port `8080` di router WiFi ke internet publik, dan **jangan** menyalakan **Tailscale Funnel** untuk dashboard ini. Gunakan hanya di dalam jaringan privat Tailscale (tailnet) keluarga Anda.
+
+
+## Omah: pembaruan UI, Sampah, dan multiselect
+
+- **Nama dan tema**: nama aplikasi ada di `web/src/brand.ts`, warna krem di `web/src/index.css` (blok `@theme`), logo di `web/src/components/Logo.tsx` dan `web/public/` (favicon, ikon PWA).
+- **Multiselect**: tombol *Pilih*, atau **tahan** satu berkas untuk masuk mode pilih. Saat sudah memilih, tahan berkas lain untuk memilih **rentang** dari pilihan terakhir (di laptop: Shift + klik). Bar bawah punya ZIP (semua role) dan Hapus (admin).
+- **Sampah**: `DELETE /api/file` memindahkan berkas ke `TRASH_DIR` (default `<MEDIA_ROOT>/.omah-trash`, satu partisi sehingga instan). Respons berisi `deleted`, `trashed` (id untuk Urungkan), dan `failed` per berkas. Berkas lebih dari `TRASH_RETENTION_DAYS` (30) dibuang otomatis tiap 6 jam dan saat Sampah dibuka. Folder sampah di luar `ALLOWED_DIRS`, jadi tidak bisa dijangkau lewat browse atau file.
+- **Dokumen**: PDF, Word, Excel, PowerPoint, TXT, CSV, ZIP tampil sebagai kartu dengan ikon. Berkas dengan ekstensi lain muncul di filter *Dokumen* sebagai berkas biasa. HTML, XML, dan JS selalu diunduh, tidak pernah dibuka di tab, supaya tidak bisa menjalankan skrip di origin yang sama.
+- **Endpoint baru** (admin): `GET /api/trash`, `GET /api/trash/thumb`, `POST /api/trash/restore`, `POST /api/trash/purge`, `POST /api/trash/empty`.
+- **Update di HP tanpa kehilangan `.env` dan `users.json`**: pakai `scripts/termux-update.sh` (salin ke `~/update.sh`).
