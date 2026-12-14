@@ -23,6 +23,9 @@ interface UploadModalProps {
 
 type QueueStatus = 'queued' | 'uploading' | 'done' | 'error' | 'cancelled';
 
+// Jumlah upload yang jalan barengan. 3 aman buat HP: lebih dari ini storage I/O Android gampang macet.
+const MAX_CONCURRENT_UPLOADS = 3;
+
 interface QueueItem {
   id: string;
   file: File;
@@ -51,7 +54,9 @@ export function UploadModal({
 
   const fileInputRef = useRef<HTMLInputElement>(null);
   const activeHandlesRef = useRef<Map<string, UploadHandle>>(new Map());
-  const processingRef = useRef(false);
+  // id item yang sudah pernah di-start, supaya effect yang jalan ulang tidak start dua kali
+  const startedRef = useRef<Set<string>>(new Set());
+  const activeCountRef = useRef(0);
 
   useEffect(() => {
     let active = true;
@@ -96,57 +101,68 @@ export function UploadModal({
     setQueue((prev) => [...prev, ...nextItems]);
   }
 
-  // Process queue 1 file at a time to keep phone CPU/RAM & flash I/O smooth
+  // Jalankan antrean paralel, maksimal MAX_CONCURRENT_UPLOADS file barengan
+  // (dibatasi supaya CPU/RAM & flash I/O HP tetap lancar)
   useEffect(() => {
-    if (processingRef.current) return;
-    const next = queue.find((item) => item.status === 'queued');
-    if (!next) return;
+    const toStart: QueueItem[] = [];
+    let slots = MAX_CONCURRENT_UPLOADS - activeCountRef.current;
 
-    processingRef.current = true;
-    const itemId = next.id;
+    for (const item of queue) {
+      if (slots <= 0) break;
+      if (item.status !== 'queued' || startedRef.current.has(item.id)) continue;
+      toStart.push(item);
+      slots -= 1;
+    }
+    if (toStart.length === 0) return;
 
-    setQueue((prev) =>
-      prev.map((it) => (it.id === itemId ? { ...it, status: 'uploading' } : it))
-    );
+    for (const next of toStart) {
+      const itemId = next.id;
+      startedRef.current.add(itemId);
+      activeCountRef.current += 1;
 
-    const handle = uploadSingleFile(next.file, next.targetDir, (loaded, total) => {
       setQueue((prev) =>
-        prev.map((it) => (it.id === itemId ? { ...it, loaded, total } : it))
+        prev.map((it) => (it.id === itemId ? { ...it, status: 'uploading' } : it))
       );
-    });
 
-    activeHandlesRef.current.set(itemId, handle);
-
-    handle.promise
-      .then(() => {
+      const handle = uploadSingleFile(next.file, next.targetDir, (loaded, total) => {
         setQueue((prev) =>
-          prev.map((it) =>
-            it.id === itemId
-              ? { ...it, status: 'done', loaded: it.total }
-              : it
-          )
+          prev.map((it) => (it.id === itemId ? { ...it, loaded, total } : it))
         );
-        onUploaded();
-      })
-      .catch((err) => {
-        const message = err instanceof Error ? err.message : 'Upload gagal';
-        const isCancelled = message === 'Dibatalkan';
-        setQueue((prev) =>
-          prev.map((it) =>
-            it.id === itemId
-              ? {
-                  ...it,
-                  status: isCancelled ? 'cancelled' : 'error',
-                  error: isCancelled ? undefined : message,
-                }
-              : it
-          )
-        );
-      })
-      .finally(() => {
-        activeHandlesRef.current.delete(itemId);
-        processingRef.current = false;
       });
+
+      activeHandlesRef.current.set(itemId, handle);
+
+      handle.promise
+        .then(() => {
+          setQueue((prev) =>
+            prev.map((it) =>
+              it.id === itemId ? { ...it, status: 'done', loaded: it.total } : it
+            )
+          );
+          onUploaded();
+        })
+        .catch((err) => {
+          const message = err instanceof Error ? err.message : 'Upload gagal';
+          const isCancelled = message === 'Dibatalkan';
+          setQueue((prev) =>
+            prev.map((it) =>
+              it.id === itemId
+                ? {
+                    ...it,
+                    status: isCancelled ? 'cancelled' : 'error',
+                    error: isCancelled ? undefined : message,
+                  }
+                : it
+            )
+          );
+        })
+        .finally(() => {
+          activeHandlesRef.current.delete(itemId);
+          activeCountRef.current -= 1;
+          // Paksa effect jalan lagi supaya slot yang kosong langsung diisi file berikutnya
+          setQueue((prev) => [...prev]);
+        });
+    }
   }, [queue, onUploaded]);
 
   function cancelItem(id: string) {
